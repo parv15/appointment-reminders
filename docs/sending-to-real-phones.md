@@ -95,6 +95,39 @@ The `STOP`, `START` and `HELP` keywords are answered by Sent. You can only send 
 
 Sent's compliance team tells you what to correct and how to resubmit. The most common cause is the opt-in form, so check that every element listed above is visible on your booking page.
 
+## India: why customers there cannot reply, and how to fix it
+
+India is supported. A customer with a +91 number can book and receive texts. The problem is the reply. This section explains why it fails and what to do.
+
+### Why the reply does not arrive
+
+1. The text came from a sender name. In India the app sends from the alphanumeric sender on the account (for example `parv`), and the phone shows that name or a short ID instead of a phone number. A sender name is outgoing only, so a customer who answers `C` or `R` has nowhere to send it and Sent never calls the webhook.
+2. The account has no Indian number yet. A real Indian number was requested through `POST /v3/channels/sms` with `country: 'IN'` and `number_type: 'LOCAL'`. It stayed in `PROVISIONING` with reason `CHANNEL_011` ("Sent is setting this market up") and `sender_value: null` for more than a day. Until it turns `ACTIVE`, the app has no Indian number it can send from and receive on.
+3. Another country's number cannot stand in. A US number sending to an Indian phone fails with `DELIVERY_003`.
+4. India regulates business SMS. The telecom regulator (TRAI) requires registration with the operators' DLT system, usually the business, the sender header and each message template. Sent does not publish India requirements in its API, so confirm with Sent whether it handles this for you.
+
+You can check this yourself. Run `channels.list()` and look at the `IN` entries. A `LOCAL` entry with status `ACTIVE` and a `+91` sender value means replies can work. Status `PROVISIONING` means they cannot yet.
+
+### How to get it fixed
+
+| Option | Replies work | What to do |
+| --- | --- | --- |
+| Ask Sent about the Indian number | Yes, once the number is `ACTIVE` | Email support@sent.dm with the message below and ask what blocks `CHANNEL_011` and whether India needs DLT details from you. |
+| WhatsApp | Yes, for customers in any country | Open **Channels**, then the WhatsApp tab, and connect a WhatsApp Business account through Meta. The app then answers on the same channel the customer used. |
+| Keep the sender name | No, outgoing only | Customers get the confirmation and reminder but cannot answer. The booking page and the dashboard say so for Indian numbers. |
+
+You cannot use your own personal SIM as the sender. SMS senders are numbers that Sent assigns. A personal number works only as a WhatsApp Business number, and only if it is not already registered on normal WhatsApp.
+
+Message to send to support:
+
+> Subject: India LOCAL number stuck in PROVISIONING (CHANNEL_011)
+>
+> Customer ID: your customer ID from the Sent dashboard
+>
+> I requested an India LOCAL SMS number through POST /v3/channels/sms more than a day ago. The market still shows PROVISIONING with CHANNEL_011 and no number assigned. Please tell me what is blocking it, and whether I need to give you DLT registration details (entity, sender header, message templates) for India. I want customers in India to be able to reply to my appointment texts. If a local number is not possible, please tell me the supported way to receive replies from Indian phones, for example WhatsApp.
+
+When the Indian number turns `ACTIVE`, nothing in the app changes. The next text to an Indian phone goes out from that number, and replies are answered from it.
+
 ## Replies stay on one number
 
 A customer must answer the number the text came from. The app sends each text from a number that can receive replies in the customer's country. When the customer replies, the app answers from the number they texted. If your account has no such number for a country, the customer still gets the text, the booking page hides the reply instructions and the dashboard says the number cannot reply.
