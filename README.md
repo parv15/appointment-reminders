@@ -346,8 +346,8 @@ All settings are environment variables, usually kept in `.env`. [`.env.example`]
 | `BUSINESS_NAME` | required | Business name used in the texts, for example `Maple Street Dental`. |
 | `ADMIN_PASSWORD` | empty | Password for the admin sign-in page. When it is empty the dashboard is open to anyone who can reach the server. |
 | `SENT_DM_WEBHOOK_SECRET` | empty | Webhook signing secret, written by `setup:webhook`. Without it, customer replies are ignored. |
-| `SENT_TEMPLATE_NAME` | `appointment_reminder_reply,sent_Appointment_Reminder_2` | Reminder template list. The first `APPROVED` one is used. |
-| `SENT_CONFIRMATION_TEMPLATE` | `appointment_confirmation_reply,sent_Appointment_Confirmation_1` | Booking confirmation template list. Leave it empty to turn the confirmation off. |
+| `SENT_TEMPLATE_NAME` | built in | Reminder templates, comma-separated. The first `APPROVED` one is used. Built in: `appointment_reminder_reply`, then `sent_Appointment_Reminder_2`. |
+| `SENT_CONFIRMATION_TEMPLATE` | built in | Booking confirmation templates, comma-separated. Built in: `appointment_confirmation_reply`, then `sent_Appointment_Confirmation_1`. Leave it empty to turn the confirmation off. |
 | `SENT_RESCHEDULE_TEMPLATE` | `sent_Appointment_Reschedule_1` | Text sent when staff reschedule. Leave it empty to turn it off. |
 | `SENT_CANCEL_TEMPLATE` | `sent_Appointment_Cancelled` | Text sent when staff cancel. Leave it empty to turn it off. |
 | `REMINDER_OPTIONS` | `1440,120,60` | Reminder times customers can choose, in minutes before the appointment. |
