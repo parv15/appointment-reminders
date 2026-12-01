@@ -3,6 +3,8 @@ import type { Config } from './config';
 
 export class SlotTakenError extends Error {}
 
+export class PhoneLimitError extends Error {}
+
 export type AppointmentStatus = 'scheduled' | 'confirmed' | 'reschedule_requested' | 'cancelled';
 
 export interface Appointment {
@@ -56,7 +58,7 @@ export interface NewAppointment {
 }
 
 export interface Store {
-  create(input: NewAppointment): Promise<Appointment>;
+  create(input: NewAppointment, maxUpcomingForPhone?: number): Promise<Appointment>;
   get(id: string): Promise<Appointment | undefined>;
   list(): Promise<Appointment[]>;
   takenStarts(excludeId?: string): Promise<Set<string>>;
@@ -74,6 +76,9 @@ export interface Store {
   releaseEvent(eventId: string): Promise<void>;
   close(): Promise<void>;
 }
+
+export const statusGuard = (column: string, status: string) =>
+  status === 'read' ? '' : ` AND (${column} IS NULL OR ${column} NOT IN ('delivered', 'read'))`;
 
 export const EVENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 

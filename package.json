@@ -12,13 +12,14 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts/tsconfig.json && tsc --noEmit -p tests/tsconfig.json",
+    "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "setup:templates": "tsx --env-file=.env scripts/setup.ts templates",
     "setup:webhook": "tsx --env-file=.env scripts/setup.ts webhook",
     "lint": "biome lint .",
     "lint:prose": "tsx scripts/lint-prose.ts",
     "audit:deps": "npm audit --audit-level=high",
-    "check": "npm run typecheck && npm run lint && npm run lint:prose && npm run audit:deps"
+    "check": "npm run typecheck && npm run lint && npm run lint:prose && npm test && npm run audit:deps"
   },
   "dependencies": {
     "@sentdm/sentdm": "^0.55.0",

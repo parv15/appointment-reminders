@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import type { Config } from './config';
 import { explainSentError } from './errors';
 import { DELIVERY_CHANNELS, type Messenger } from './messenger';
 import { classifyReply } from './replies';
-import { SlotTakenError, type Appointment, type Store } from './store';
+import { PhoneLimitError, SlotTakenError, type Appointment, type Store } from './store';
 
 const MIN_SCHEDULE_AHEAD_MS = 2 * 60_000;
 const MAX_SCHEDULE_AHEAD_MS = 30 * 24 * 60 * 60_000;
@@ -147,14 +148,14 @@ export function createReminders(deps: { store: Store; messenger: Messenger; conf
       if ((await store.takenStarts()).has(startsAt)) {
         throw new ValidationError('That time was just taken. Please pick another slot.', 'slot_unavailable');
       }
-      if (await store.countUpcomingByPhone(phone, new Date()) >= MAX_UPCOMING_PER_PHONE) {
-        throw new ValidationError(`This number already has ${MAX_UPCOMING_PER_PHONE} upcoming appointments. Cancel one before booking another.`);
-      }
+      const tooMany = () => new ValidationError(`This number already has ${MAX_UPCOMING_PER_PHONE} upcoming appointments. Cancel one before booking another.`);
+      if (await store.countUpcomingByPhone(phone, new Date()) >= MAX_UPCOMING_PER_PHONE) throw tooMany();
 
       let appointment: Appointment;
       try {
-        appointment = await store.create({ name, service, phone, startsAt, reminderLeadMinutes: lead });
+        appointment = await store.create({ name, service, phone, startsAt, reminderLeadMinutes: lead }, MAX_UPCOMING_PER_PHONE);
       } catch (err) {
+        if (err instanceof PhoneLimitError) throw tooMany();
         throw err instanceof SlotTakenError ? new ValidationError('That time was just taken. Please pick another slot.', 'slot_unavailable') : err;
       }
 
@@ -198,25 +199,28 @@ export function createReminders(deps: { store: Store; messenger: Messenger; conf
       }
 
       const moved = { ...current, startsAt: start.toISOString() };
-      const newReminderId = await scheduleReminder(moved, lead, `reminder-${id}-${start.getTime()}`);
-      try {
-        if (current.reminderMessageId) await messenger.cancel(current.reminderMessageId);
-      } catch (err) {
-        await messenger.cancel(newReminderId).catch(() => undefined);
-        throw err;
-      }
-
+      const newReminderId = await scheduleReminder(moved, lead, `reminder-${id}-${randomUUID()}`);
       try {
         await store.reschedule(id, moved.startsAt, lead);
       } catch (err) {
         await messenger.cancel(newReminderId).catch(() => undefined);
         throw err instanceof SlotTakenError ? new ValidationError('That time is taken. Pick another slot.', 'slot_unavailable') : err;
       }
+
+      try {
+        if (current.reminderMessageId) await messenger.cancel(current.reminderMessageId);
+      } catch (err) {
+        await messenger.cancel(newReminderId).catch(() => undefined);
+        await store.reschedule(id, current.startsAt, current.reminderLeadMinutes ?? lead).catch(() => undefined);
+        await store.setStatus(id, current.status).catch(() => undefined);
+        if (current.lastReply && current.lastReplyAt) await store.setLastReply(id, current.lastReply, new Date(current.lastReplyAt)).catch(() => undefined);
+        throw err;
+      }
       await store.setReminder(id, newReminderId);
 
       let confirmationError: string | undefined;
       try {
-        const messageId = await sendNotice(moved, config.rescheduleTemplateName, `reschedule-${id}-${start.getTime()}`);
+        const messageId = await sendNotice(moved, config.rescheduleTemplateName, `reschedule-${id}-${randomUUID()}`);
         if (messageId) await store.setConfirmation(id, messageId);
       } catch (err) {
         confirmationError = err instanceof NoticeError ? err.message : 'The reschedule text could not be sent.';

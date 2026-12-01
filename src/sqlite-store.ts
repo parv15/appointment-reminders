@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { type Appointment, type AppointmentStatus, EVENT_RETENTION_MS, type NewAppointment, type Row, SlotTakenError, type Store, isUniqueViolation, toAppointment } from './store';
+import { type Appointment, type AppointmentStatus, EVENT_RETENTION_MS, type NewAppointment, PhoneLimitError, type Row, SlotTakenError, type Store, isUniqueViolation, statusGuard, toAppointment } from './store';
 
 const COLUMNS: Record<string, string> = {
   service: 'TEXT',
@@ -62,7 +62,7 @@ export class SqliteStore implements Store {
     }
   }
 
-  async create(input: NewAppointment): Promise<Appointment> {
+  async create(input: NewAppointment, maxUpcomingForPhone?: number): Promise<Appointment> {
     const appointment: Appointment = {
       id: randomUUID(),
       ...input,
@@ -79,6 +79,9 @@ export class SqliteStore implements Store {
       lastReplyAt: null,
       createdAt: new Date().toISOString(),
     };
+    if (maxUpcomingForPhone !== undefined && this.upcomingCount(input.phone, new Date()) >= maxUpcomingForPhone) {
+      throw new PhoneLimitError();
+    }
     try {
       this.db
         .prepare('INSERT INTO appointments (id, name, service, phone, starts_at, status, reminder_lead_minutes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -118,11 +121,15 @@ export class SqliteStore implements Store {
     return row && toAppointment(row);
   }
 
-  async countUpcomingByPhone(phone: string, now: Date): Promise<number> {
+  private upcomingCount(phone: string, now: Date): number {
     const row = this.db
       .prepare("SELECT COUNT(*) AS n FROM appointments WHERE phone = ? AND status != 'cancelled' AND starts_at > ?")
       .get(phone, now.toISOString()) as unknown as { n: number };
     return row.n;
+  }
+
+  async countUpcomingByPhone(phone: string, now: Date): Promise<number> {
+    return this.upcomingCount(phone, now);
   }
 
   async setReminder(id: string, messageId: string): Promise<void> {
@@ -159,10 +166,10 @@ export class SqliteStore implements Store {
 
   async setMessageStatus(messageId: string, status: string, channel?: string, reason?: string): Promise<void> {
     this.db
-      .prepare('UPDATE appointments SET reminder_status = ?, reminder_channel = COALESCE(?, reminder_channel), reminder_reason = COALESCE(?, reminder_reason) WHERE reminder_message_id = ?')
+      .prepare('UPDATE appointments SET reminder_status = ?, reminder_channel = COALESCE(?, reminder_channel), reminder_reason = COALESCE(?, reminder_reason) WHERE reminder_message_id = ?' + statusGuard('reminder_status', status))
       .run(status, channel ?? null, reason ?? null, messageId);
     this.db
-      .prepare('UPDATE appointments SET confirmation_status = ?, confirmation_channel = COALESCE(?, confirmation_channel), confirmation_reason = COALESCE(?, confirmation_reason) WHERE confirmation_message_id = ?')
+      .prepare('UPDATE appointments SET confirmation_status = ?, confirmation_channel = COALESCE(?, confirmation_channel), confirmation_reason = COALESCE(?, confirmation_reason) WHERE confirmation_message_id = ?' + statusGuard('confirmation_status', status))
       .run(status, channel ?? null, reason ?? null, messageId);
   }
 

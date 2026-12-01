@@ -12,7 +12,7 @@ import { availableSlots, isRealDate, localDate, upcomingDays } from './slots';
 import type { Appointment, Store } from './store';
 
 const E164 = /^\+[1-9]\d{6,14}$/;
-const NAME = /^\p{L}[\p{L} '\u2019-]{1,29}$/u;
+const NAME = /^\p{L}[\p{L}\p{M} '\u2019-]{1,29}$/u;
 
 const optionalMinutes = (value: unknown): number | undefined => {
   if (value === undefined || value === null) return undefined;
@@ -24,6 +24,14 @@ const parseStart = (value: unknown, message: string) => {
   const start = typeof value === 'string' ? new Date(value) : new Date(NaN);
   if (Number.isNaN(start.getTime())) throw new ValidationError(message);
   return start;
+};
+
+const decodeId = (value: string) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 };
 
 const header = (req: Request, name: string) => req.headers.get(`webhook-${name}`) ?? req.headers.get(`x-webhook-${name}`) ?? '';
@@ -190,7 +198,7 @@ export function createApi(deps: ApiDeps): Api {
     }
     const action = /^\/api\/admin\/appointments\/([^/]+)\/(reschedule|cancel)$/.exec(path);
     if (method === 'POST' && action) {
-      const id = decodeURIComponent(action[1]!);
+      const id = decodeId(action[1]!);
       if (action[2] === 'reschedule') return reschedule(req, id);
       const cancelled = await reminders.cancel(id);
       return cancelled ? json(cancelled) : json({ error: 'Appointment not found.' }, 404);
@@ -209,7 +217,7 @@ export function createApi(deps: ApiDeps): Api {
     if (path === '/api/slots' && method === 'GET') return slots(url);
     if (path === '/api/bookings' && method === 'POST') return createBooking(req);
     const booking = /^\/api\/bookings\/([^/]+)$/.exec(path);
-    if (booking && method === 'GET') return getBooking(decodeURIComponent(booking[1]!));
+    if (booking && method === 'GET') return getBooking(decodeId(booking[1]!));
 
     if (path === '/api/admin/session' && method === 'GET') {
       return json({ required: auth.enabled, signedIn: auth.isSignedIn(req.headers.get('cookie')) });

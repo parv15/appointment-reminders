@@ -5,10 +5,12 @@ import {
   type AppointmentStatus,
   EVENT_RETENTION_MS,
   type NewAppointment,
+  PhoneLimitError,
   type Row,
   SlotTakenError,
   type Store,
   isUniqueViolation,
+  statusGuard,
   toAppointment,
 } from './store';
 
@@ -60,7 +62,7 @@ export class PostgresStore implements Store {
     return store;
   }
 
-  async create(input: NewAppointment): Promise<Appointment> {
+  async create(input: NewAppointment, maxUpcomingForPhone?: number): Promise<Appointment> {
     const appointment: Appointment = {
       id: randomUUID(),
       ...input,
@@ -77,11 +79,27 @@ export class PostgresStore implements Store {
       lastReplyAt: null,
       createdAt: new Date().toISOString(),
     };
+    const insert = 'INSERT INTO appointments (id, name, service, phone, starts_at, status, reminder_lead_minutes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)';
+    const values = [appointment.id, appointment.name, appointment.service, appointment.phone, appointment.startsAt, appointment.status, appointment.reminderLeadMinutes, appointment.createdAt];
     try {
-      await this.pool.query(
-        'INSERT INTO appointments (id, name, service, phone, starts_at, status, reminder_lead_minutes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-        [appointment.id, appointment.name, appointment.service, appointment.phone, appointment.startsAt, appointment.status, appointment.reminderLeadMinutes, appointment.createdAt],
-      );
+      if (maxUpcomingForPhone === undefined) {
+        await this.pool.query(insert, values);
+      } else {
+        const client = await this.pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [appointment.phone]);
+          const { rows } = await client.query<{ n: string }>("SELECT COUNT(*) AS n FROM appointments WHERE phone = $1 AND status <> 'cancelled' AND starts_at > $2", [appointment.phone, appointment.createdAt]);
+          if (Number(rows[0]?.n ?? 0) >= maxUpcomingForPhone) throw new PhoneLimitError();
+          await client.query(insert, values);
+          await client.query('COMMIT');
+        } catch (err) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw err;
+        } finally {
+          client.release();
+        }
+      }
     } catch (err) {
       throw isUniqueViolation(err) ? new SlotTakenError() : err;
     }
@@ -149,8 +167,8 @@ export class PostgresStore implements Store {
   }
 
   async setMessageStatus(messageId: string, status: string, channel?: string, reason?: string): Promise<void> {
-    await this.pool.query('UPDATE appointments SET reminder_status = $1, reminder_channel = COALESCE($2, reminder_channel), reminder_reason = COALESCE($3, reminder_reason) WHERE reminder_message_id = $4', [status, channel ?? null, reason ?? null, messageId]);
-    await this.pool.query('UPDATE appointments SET confirmation_status = $1, confirmation_channel = COALESCE($2, confirmation_channel), confirmation_reason = COALESCE($3, confirmation_reason) WHERE confirmation_message_id = $4', [status, channel ?? null, reason ?? null, messageId]);
+    await this.pool.query('UPDATE appointments SET reminder_status = $1, reminder_channel = COALESCE($2, reminder_channel), reminder_reason = COALESCE($3, reminder_reason) WHERE reminder_message_id = $4' + statusGuard('reminder_status', status), [status, channel ?? null, reason ?? null, messageId]);
+    await this.pool.query('UPDATE appointments SET confirmation_status = $1, confirmation_channel = COALESCE($2, confirmation_channel), confirmation_reason = COALESCE($3, confirmation_reason) WHERE confirmation_message_id = $4' + statusGuard('confirmation_status', status), [status, channel ?? null, reason ?? null, messageId]);
   }
 
   async claimEvent(eventId: string): Promise<boolean> {
