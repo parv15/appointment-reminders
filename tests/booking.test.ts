@@ -152,7 +152,8 @@ describe('booking validation', () => {
   });
 
   test('a reminder time that is already in the past is rejected, and the default falls back to a shorter one', async () => {
-    const soon = h.slot(0, 0);
+    const upcoming = [0, 1].flatMap((day) => [0, 1, 2, 3, 4].map((index) => { try { return h.slot(day, index); } catch { return ''; } })).filter(Boolean);
+    const soon = upcoming.find((start) => (new Date(start).getTime() - Date.now()) / 60_000 < 120)!;
     const minutesAway = (new Date(soon).getTime() - Date.now()) / 60_000;
     assert.ok(minutesAway < 120 && minutesAway > 60, `unexpected distance ${minutesAway}`);
     const body = await rejected({ startsAt: soon, reminderMinutes: 1440 });

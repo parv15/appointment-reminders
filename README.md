@@ -21,6 +21,13 @@ This project is a booking portal and an admin dashboard for businesses that take
 
 Both buttons deploy the app with your own Postgres database, because neither Vercel nor Render keeps files between restarts on a free plan. The steps are listed under [One-click deploy](#one-click-deploy).
 
+**Key Sent integration files**
+
+- [`src/messenger.ts`](src/messenger.ts) is the only code that calls the Sent SDK: sends, cancels, status reads, templates and channels.
+- [`src/reminders.ts`](src/reminders.ts) books, reschedules and cancels appointments and answers `C` and `R` replies.
+- [`src/api.ts`](src/api.ts) and [`src/signature.ts`](src/signature.ts) receive the webhook and verify its signature.
+- [`scripts/setup.ts`](scripts/setup.ts) and [`docs/templates/`](docs/templates) create the templates and register the webhook.
+
 ## The problem
 
 A missed appointment costs a business the time slot and the income. A reminder text helps, but a reminder that only travels one way leaves the staff guessing who is coming. Most examples also stop at sending an SMS. They poll the database every minute to decide what to send, they never find out whether the message arrived, and they have no answer for a customer who writes back.
@@ -38,7 +45,7 @@ A missed appointment costs a business the time slot and the income. A reminder t
 | Waiting for template approval | The app uses Sent's approved templates until yours are approved, then switches to yours by itself. |
 | Fake or replayed webhooks | Signatures are checked in constant time, requests older than five minutes are refused and each event is processed once. |
 
-**Contents:** [Demo](#demo) · [Why a text may not send](#why-a-text-may-not-send) · [How it works](#how-it-works) · [Features](#features) · [Stack](#stack) · [Prerequisites](#prerequisites) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [When the reminder is sent](#when-the-reminder-is-sent) · [Replies and status](#replies-and-status) · [Key integration points](#key-integration-points) · [Failure behavior](#failure-behavior) · [Security design](#security-design) · [Configuration](#configuration) · [API](#api) · [Project layout](#project-layout) · [Deploying](#deploying) · [One-click deploy](#one-click-deploy) · [FAQ](#faq) · [Contributing](#contributing)
+**Contents:** [Demo](#demo) · [Why a text may not send](#why-a-text-may-not-send) · [How it works](#how-it-works) · [Features](#features) · [Stack](#stack) · [Prerequisites](#prerequisites) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [When the reminder is sent](#when-the-reminder-is-sent) · [Replies and status](#replies-and-status) · [Key integration points](#key-integration-points) · [Failure behavior](#failure-behavior) · [Security design](#security-design) · [Configuration](#configuration) · [API](#api) · [Project layout](#project-layout) · [Deploying](#deploying) · [FAQ](#faq) · [Contributing](#contributing)
 
 ## Demo
 
@@ -89,17 +96,7 @@ flowchart TB
 
 ## Features
 
-The app is a Next.js project written in TypeScript, so the booking portal, the dashboard and the API deploy together as one application. The booking portal lets a customer choose a service, a day and a time slot in the business timezone, enter a mobile number with a country code, and then watch the confirmation text move through queued, sent and delivered. The page keeps the confirmation on screen after a refresh, and it previews the exact texts the customer will receive while they fill in the form.
-
-Customers choose when the reminder is sent, from options such as 1 day, 2 hours or 1 hour before. Options that would already be in the past are disabled, and the page shows the exact time the reminder will go out.
-
-Replies are handled automatically. `C` confirms the booking, `R` asks for a new time, and anything else gets a text explaining the options. `STOP` and the other compliance keywords stay with Sent.
-
-The admin dashboard counts bookings that asked to reschedule and bookings that have not replied as the appointment gets close, and it highlights them. A dialog moves a booking to a new slot, cancels the old reminder, schedules a new one and tells the customer. Cancelling a booking stops its reminder and sends the customer a cancellation text. Every confirmation and reminder shows its status and the channel that carried it.
-
-Phone numbers from any country work. The app shows each number in its usual grouping with the country name next to it, for example `+44 7700 900123` for the United Kingdom, and it knows the dialling codes of 78 countries. Customers get a generated avatar so a long list is easy to scan.
-
-The dashboard sits behind a sign-in page with a password. Two setup scripts create the templates and register the webhook, so the first run needs few manual steps.
+A booking portal, `C` and `R` reply handling and an admin dashboard in one Next.js app. Customers pick a service, a slot and when the reminder is sent, then watch the confirmation move through queued, sent and delivered. Staff see who asked to reschedule or has not replied, and can move or cancel a booking from the dashboard. Phone numbers from any country work. The details are in [docs/features.md](docs/features.md).
 
 ## Stack
 
@@ -114,7 +111,10 @@ The dashboard sits behind a sign-in page with a password. Two setup scripts crea
 
 ## Prerequisites
 
-You need Node.js 22.13 or later and a [Sent](https://app.sent.dm) account with an API key. To receive customer replies, the account also needs a channel that can receive messages, which means an SMS number, WhatsApp or RCS, set up in the Sent dashboard. An alphanumeric sender ID, which shows a brand name instead of a number, only sends and cannot receive. Light onboarding is enough to start, because its approved templates are what the app uses until yours are approved. Replies need a public HTTPS address for the webhook, and a tunnel such as [ngrok](https://ngrok.com) provides one while you develop.
+- Node.js 22.13 or later.
+- A [Sent](https://app.sent.dm) account with an API key. Light onboarding is enough to start.
+- To receive replies, a Sent channel that can receive messages: an SMS number, WhatsApp or RCS. A sender name is send-only.
+- A public HTTPS address for the webhook. A tunnel such as [ngrok](https://ngrok.com) works while you develop.
 
 ## Quick start
 
@@ -171,17 +171,17 @@ Signing secret saved to .env as SENT_DM_WEBHOOK_SECRET
 
 ## Why a text may not send
 
-A booking always works. A text only reaches a phone when your Sent account is allowed to send to that country, and many countries make you register before they allow business texts. If a booking shows "failed" or "blocked" the app is working. The account is missing a registration. Apply for it once and every later booking delivers.
+A booking always works. A text only reaches a phone when your Sent account is allowed to send to that country, and many countries make you register before they allow business texts. If a booking shows "failed" or "blocked" the app is working. The account is missing a registration. Apply for it once and every later booking delivers. Start with `SENT_SANDBOX=true`, which validates every request and sends nothing.
 
 | What you see | Why it happens | What to apply for |
 | --- | --- | --- |
-| Only your own number receives texts, others are blocked | The Sent account is not onboarded yet. | Finish identity and business verification (KYC) in the Sent dashboard. |
-| A country fails with `DELIVERY_003` | The account has no sender for that country. | Add a sender for the country in **Channels**. Some countries need documents. |
-| Texts to US phones fail | US carriers only accept registered business senders. | Register for 10DLC, the US business texting registration. It takes 1 to 3 business days. |
-| Customers cannot reply | The text came from a sender name, which cannot receive replies. | Add a real number in that country, or connect WhatsApp. |
+| Only your own number receives texts, others are blocked (`BUSINESS_035`) | The Sent account is not onboarded yet. | Finish identity and business verification (KYC) in the Sent dashboard. |
+| A country fails with `DELIVERY_003` | The account has no sender for that country. | Add a sender for the country in **Channels**. Some countries need documents. See [Managing channels](https://docs.sent.dm/start/guides/managing-channels). |
+| Texts to US phones fail | US carriers only accept registered business senders. | Register for 10DLC, the US business texting registration. Sent says most approvals take 1 to 3 business days. See the [10DLC guide](https://docs.sent.dm/start/advanced/10dlc-registration). |
+| Customers cannot reply | The text came from a sender name, which is send-only. | Add a real number in that country, or connect WhatsApp. See [Two-way conversations](https://docs.sent.dm/start/guides/two-way-conversations). |
 | The text has no "Reply C or R" sentence | Your reply templates are not approved yet. | Wait for Sent. Replies work without them. |
 
-The dashboard shows Sent's error code and a hint under any booking whose text failed. [docs/sending-to-real-phones.md](docs/sending-to-real-phones.md) is the full how-to: the registration checklist, every error code, the exact 10DLC form text to paste, why replies must stay on one number and the order to test in.
+The dashboard shows Sent's error code and a hint under any booking whose text failed. [docs/sending-to-real-phones.md](docs/sending-to-real-phones.md) is the full how-to: the registration checklist, every error code, the 10DLC form text to paste, why replies must stay on one number and the order to test in. Every code is also in the [Sent error catalog](https://docs.sent.dm/reference/api/error-catalog).
 
 ## Screenshots
 
@@ -328,13 +328,7 @@ try {
 
 ## Security design
 
-Webhook signatures are verified in constant time. Requests older than five minutes are refused, and each event id is processed once.
-
-The dashboard and every admin API sit behind a sign-in page when `ADMIN_PASSWORD` is set. A correct password sets an `HttpOnly` session cookie with `SameSite=Lax` that is valid for 12 hours, and the cookie is marked `Secure` when the request arrives over HTTPS. After five wrong passwords from one address the login endpoint refuses further attempts for five minutes. The cookie holds a signed expiry time and no personal data.
-
-The public booking endpoints only return the booking you made, found by its random id, and they never list other bookings. One connection can make 10 booking requests per hour and one phone number can hold 3 upcoming appointments, which stops the form from being used to send texts to strangers. Phone numbers are validated as E.164 and names are validated against the pattern the Sent templates accept before anything is sent. A number typed with a plus sign or a leading 00 is used as written, and otherwise the selected country code is added.
-
-Secrets come only from environment variables, and `.env`, the database and build output are in `.gitignore`. Dependabot, `npm audit`, CodeQL and GitHub secret scanning watch the repository, and [SECURITY.md](SECURITY.md) says how to report a problem. The app has no analytics and loads no third-party script. The only font is bundled together with its licence.
+Webhook signatures are verified, the dashboard sits behind a password and the booking endpoints are rate limited. The details are in [docs/security.md](docs/security.md), and [SECURITY.md](SECURITY.md) says how to report a problem.
 
 ## Configuration
 
@@ -342,30 +336,32 @@ All settings are environment variables, usually kept in `.env`. [`.env.example`]
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `SENT_DM_API_KEY` | required | API key from the Sent dashboard. |
-| `BUSINESS_NAME` | required | Business name used in the texts, for example `Maple Street Dental`. |
-| `ADMIN_PASSWORD` | empty | Password for the admin sign-in page. When it is empty the dashboard is open to anyone who can reach the server. |
-| `SENT_DM_WEBHOOK_SECRET` | empty | Webhook signing secret, written by `setup:webhook`. Without it, customer replies are ignored. |
-| `SENT_TEMPLATE_NAME` | built in | Reminder templates, comma-separated. The first `APPROVED` one is used. Built in: `appointment_reminder_reply`, then `sent_Appointment_Reminder_2`. |
-| `SENT_CONFIRMATION_TEMPLATE` | built in | Booking confirmation templates, comma-separated. Built in: `appointment_confirmation_reply`, then `sent_Appointment_Confirmation_1`. Leave it empty to turn the confirmation off. |
-| `SENT_RESCHEDULE_TEMPLATE` | `sent_Appointment_Reschedule_1` | Text sent when staff reschedule. Leave it empty to turn it off. |
-| `SENT_CANCEL_TEMPLATE` | `sent_Appointment_Cancelled` | Text sent when staff cancel. Leave it empty to turn it off. |
-| `REMINDER_OPTIONS` | `1440,120,60` | Reminder times customers can choose, in minutes before the appointment. |
-| `NO_REPLY_WARNING_HOURS` | `3` | How long before the appointment a booking without a reply is flagged. |
-| `SERVICES` | `Appointment` | Comma-separated list of services customers can book. |
-| `BUSINESS_TIMEZONE` | `America/New_York` | IANA timezone for business hours and for the dates in texts, for example `America/Chicago` or `America/Los_Angeles`. |
+| `SENT_DM_API_KEY` | required | Sent API key. |
+| `BUSINESS_NAME` | required | Name used in the texts. |
+| `ADMIN_PASSWORD` | empty | Dashboard password. Empty leaves the dashboard open. |
+| `SENT_DM_WEBHOOK_SECRET` | empty | Webhook signing secret. Without it replies are ignored. |
+| `SENT_TEMPLATE_NAME` | built in | Reminder templates, comma-separated. |
+| `SENT_CONFIRMATION_TEMPLATE` | built in | Confirmation templates. Empty turns it off. |
+| `SENT_RESCHEDULE_TEMPLATE` | built in | Reschedule text. Empty turns it off. |
+| `SENT_CANCEL_TEMPLATE` | built in | Cancellation text. Empty turns it off. |
+| `REMINDER_OPTIONS` | `1440,120,60` | Minutes before the appointment customers can pick. |
+| `NO_REPLY_WARNING_HOURS` | `3` | Hours before the appointment to flag no reply. |
+| `SERVICES` | `Appointment` | Bookable services, comma-separated. |
+| `BUSINESS_TIMEZONE` | `America/New_York` | IANA timezone for hours and texts. |
 | `BOOKING_START_HOUR` | `9` | First bookable hour. |
 | `BOOKING_END_HOUR` | `17` | End of the last slot. |
-| `SLOT_MINUTES` | `30` | Slot length: 10, 15, 20, 30, 45 or 60. |
-| `DEFAULT_COUNTRY_CODE` | `+1` | Country code preselected on the portal. |
-| `BOOKINGS_PER_HOUR_PER_IP` | `10` | How many booking requests one address may make per hour. |
-| `PRIVACY_URL` | empty | Link to your privacy policy. The booking page shows it next to the consent box, and US carriers expect it. |
-| `TERMS_URL` | empty | Link to your terms of service. The booking page shows it next to the consent box. |
-| `TRUST_PROXY` | empty | Set to the number of proxies in front of the app, for example `1`, so that rate limits use the real visitor address. Leave it empty when the app is exposed directly. |
-| `SENT_SANDBOX` | `false` | Validates requests without sending anything. |
+| `SLOT_MINUTES` | `30` | 10, 15, 20, 30, 45 or 60. |
+| `DEFAULT_COUNTRY_CODE` | `+1` | Code preselected on the portal. |
+| `BOOKINGS_PER_HOUR_PER_IP` | `10` | Booking requests per address per hour. |
+| `PRIVACY_URL` | empty | Privacy policy link next to the consent box. |
+| `TERMS_URL` | empty | Terms link next to the consent box. |
+| `TRUST_PROXY` | empty | Proxies in front of the app, for rate limits. |
+| `SENT_SANDBOX` | `false` | Validate requests and send nothing. |
 | `PORT` | `3000` | HTTP port. |
-| `DATABASE_URL` | empty | Postgres connection string. When it is set the app uses Postgres, and the `POSTGRES_URL` that Vercel sets works too. |
-| `DATABASE_PATH` | `./data/appointments.db` | SQLite file, used when `DATABASE_URL` is empty. |
+| `DATABASE_URL` | empty | Postgres connection string. `POSTGRES_URL` also works. |
+| `DATABASE_PATH` | `./data/appointments.db` | SQLite file when `DATABASE_URL` is empty. |
+
+Template lists use the first `APPROVED` name. The built-in names are `appointment_reminder_reply` then `sent_Appointment_Reminder_2` for reminders, `appointment_confirmation_reply` then `sent_Appointment_Confirmation_1` for confirmations, `sent_Appointment_Reschedule_1` and `sent_Appointment_Cancelled`.
 
 ## API
 
@@ -406,89 +402,101 @@ curl -X POST http://localhost:3000/api/bookings \
 ## Project layout
 
 ```text
-app/
-  page.tsx             The booking portal
-  admin/page.tsx       The admin dashboard, behind the sign-in check
-  admin/login/page.tsx The admin sign-in page
-  api/[...path]/       Every /api route, handled by src/api.ts
-  webhooks/sent/       The Sent webhook endpoint
-  healthz/             Liveness check
-  globals.css          Styles and the bundled Inter font
-components/            Portal, slot picker, message preview, dashboard, dialogs and shared pieces
-lib/client/            Types, the fetch helper, formatters, phone and country names
-src/
-  api.ts               Routes, validation and error handling, written against Request and Response
-  bootstrap.ts         Builds the store, the Sent client and the API from the environment
-  runtime.ts           Keeps one runtime per server process
-  next-handler.ts      Connects the Next.js route files to the API
-  next-auth.ts         The sign-in check used by the admin pages
-  reminders.ts         Booking, rescheduling, cancelling, replies and status updates
-  messenger.ts         The Sent SDK wrapper, with template fallback
-  slots.ts             Business hours and open slots, timezone aware
-  attention.ts         Which bookings need staff attention
-  activity.ts          The alerts and activity feed
-  auth.ts              Admin session cookie and login rate limit
-  rate-limit.ts        Booking rate limit
-  http.ts              Small helpers for JSON, body limits and client addresses
-  signature.ts         Webhook signature verification
-  replies.ts           Reply classification
-  errors.ts            Turns Sent API errors into readable messages
-  config.ts            Environment validation
-  store.ts             The storage interface and shared types
-  sqlite-store.ts      SQLite storage
-  postgres-store.ts    Postgres storage
-instrumentation.ts     Starts the runtime and prints the startup warnings
-render.yaml            Render blueprint
-public/fonts/          The Inter variable font and its licence
-scripts/               setup:templates, setup:webhook and the prose check
-docs/                  Template definitions, diagrams, screenshots and the demo recording
+appointment-reminders/
+├── app/
+│   ├── admin/
+│   │   ├── login/page.tsx         The admin sign-in page
+│   │   └── page.tsx               The admin dashboard, behind the sign-in check
+│   ├── api/[...path]/route.ts     Every /api route, handled by src/api.ts
+│   ├── healthz/route.ts           Liveness check
+│   ├── webhooks/sent/route.ts     The Sent webhook endpoint
+│   ├── globals.css                Styles and the bundled Inter font
+│   ├── layout.tsx                 Root layout
+│   └── page.tsx                   The booking portal
+├── components/                    Portal, slot picker, message preview, dashboard and dialogs
+├── docs/
+│   ├── templates/                 Template definitions for setup:templates
+│   ├── screenshots/               Images used in this README
+│   ├── features.md                What the portal and dashboard do
+│   ├── security.md                Security design
+│   └── sending-to-real-phones.md  Why a text may not send, and the registrations that fix it
+├── lib/client/                    Types, the fetch helper, formatters, phone and country names
+├── public/fonts/                  The Inter variable font and its licence
+├── scripts/
+│   ├── setup.ts                   setup:templates and setup:webhook
+│   └── lint-prose.ts              The prose check
+├── src/
+│   ├── api.ts                     Routes, validation and error handling, written against Request and Response
+│   ├── bootstrap.ts               Builds the store, the Sent client and the API from the environment
+│   ├── runtime.ts                 Keeps one runtime per server process
+│   ├── next-handler.ts            Connects the Next.js route files to the API
+│   ├── next-auth.ts               The sign-in check used by the admin pages
+│   ├── reminders.ts               Booking, rescheduling, cancelling, replies and status updates
+│   ├── messenger.ts               The Sent SDK wrapper, with template fallback
+│   ├── slots.ts                   Business hours and open slots, timezone aware
+│   ├── attention.ts               Which bookings need staff attention
+│   ├── activity.ts                The alerts and activity feed
+│   ├── auth.ts                    Admin session cookie and login rate limit
+│   ├── rate-limit.ts              Booking rate limit
+│   ├── http.ts                    Small helpers for JSON, body limits and client addresses
+│   ├── signature.ts               Webhook signature verification
+│   ├── replies.ts                 Reply classification
+│   ├── dial-codes.ts              Dialling codes used to pick a sender that can receive replies
+│   ├── errors.ts                  Turns Sent API errors into readable messages
+│   ├── config.ts                  Environment validation
+│   ├── store.ts                   The storage interface and shared types
+│   ├── sqlite-store.ts            SQLite storage
+│   └── postgres-store.ts          Postgres storage
+├── Dockerfile                     Container image
+├── instrumentation.ts             Starts the runtime and prints the startup warnings
+└── render.yaml                    Render blueprint
 ```
 
 ## Deploying
 
-The app runs as one Node process. It keeps bookings in a SQLite file by default, which fits any host that can run a container or Node.js with a persistent disk. Set `DATABASE_URL` to a Postgres connection string and it keeps them in Postgres instead, which fits hosts without a disk, such as Vercel and the free Render plan.
+The app runs as one Node process. It keeps bookings in a SQLite file by default, which fits any host with a persistent disk. Set `DATABASE_URL` to a Postgres connection string and it uses Postgres instead, which fits hosts without a disk, such as Vercel and the free Render plan.
+
+### Docker or Node.js
 
 ```bash
 docker build -t appointment-reminders .
 docker run -p 3000:3000 --env-file .env -v reminders-data:/app/data appointment-reminders
 ```
 
-The image reports its health through `/healthz`, and it fixes the permissions of `/app/data` itself, so a named volume, a host folder or a cloud disk all work. The container starts as root only to make that folder writable, and then runs the app as the unprivileged `node` user. Leave the volume out and add `-e DATABASE_URL=postgres://...` to use Postgres instead.
+The image reports its health at `/healthz` and fixes the permissions of `/app/data` itself, so a named volume, a host folder or a cloud disk all work. It starts as root only to make that folder writable, then runs the app as the unprivileged `node` user. Leave the volume out and add `-e DATABASE_URL=postgres://...` to use Postgres. Without Docker, run `npm run build` and then `npm start`.
 
-Without Docker, run `npm run build` and then `npm start`. Next.js reads `.env` by itself, and `PORT` sets the port.
+Before you go live, set `ADMIN_PASSWORD` and serve the app over HTTPS. Keep the database on a persistent volume or in Postgres, and run a single instance with SQLite because the rate limits live in memory. Register the webhook for your real domain with `npm run setup:webhook -- https://your-domain`. Messages to US numbers need 10DLC registration with Sent. If you ever pasted your API key somewhere it should not be, rotate it first.
 
-Before you go live, set `ADMIN_PASSWORD` and serve the app over HTTPS. Keep the database on a persistent volume or in Postgres. With SQLite run a single instance. The login and booking rate limits live in memory, so with several instances each one counts on its own. Register the webhook for your real domain with `npm run setup:webhook -- https://your-domain`. Messages to US numbers need 10DLC registration with Sent before they are delivered. If you ever pasted your API key somewhere it should not be, rotate it first.
+### One-click deploy
 
-## One-click deploy
+The buttons at the top of this page need a Postgres database, because neither platform keeps files between restarts on a free plan. [Neon](https://neon.tech) has a free Postgres plan, and its connection string looks like `postgres://user:password@host/dbname`. Create the database first. Connections use SSL unless the host is `localhost` or the string contains `sslmode=disable`.
 
-The two buttons at the top of this page need a Postgres database, because neither platform keeps files between restarts on a free plan. [Neon](https://neon.tech) has a free Postgres plan, and its connection string looks like `postgres://user:password@host/dbname`. Create the database first and keep the connection string ready. Connections use SSL unless the host is `localhost` or the string contains `sslmode=disable`.
-
-### Deploy with Vercel
+**Vercel**
 
 1. Click **Deploy with Vercel** and sign in. Vercel clones the repository into your GitHub account.
-2. Enter `SENT_DM_API_KEY`, `BUSINESS_NAME`, `ADMIN_PASSWORD` and `DATABASE_URL` when Vercel asks. You can instead add a Postgres database from the **Storage** tab of the project, and the app reads the `POSTGRES_URL` that Vercel sets.
+2. Enter `SENT_DM_API_KEY`, `BUSINESS_NAME`, `ADMIN_PASSWORD` and `DATABASE_URL` when Vercel asks. You can instead add a Postgres database from the **Storage** tab, and the app reads the `POSTGRES_URL` that Vercel sets.
 3. Add `BUSINESS_TIMEZONE`, `SERVICES` and `DEFAULT_COUNTRY_CODE` under **Settings, Environment Variables** if the defaults do not suit you, then redeploy.
 4. Open the project address. The booking page is at `/` and the dashboard is at `/admin/`.
 
-Vercel detects the Next.js project and needs no extra settings. The API, the webhook and the dashboard run as functions that may take up to 30 seconds, which is enough for a booking and its two Sent calls. The tables are created on the first request.
+Vercel needs no extra settings. The API, the webhook and the dashboard run as functions that may take up to 30 seconds, which covers a booking and its two Sent calls. The tables are created on the first request.
 
-### Deploy to Render
+**Render**
 
 1. Click **Deploy to Render** and sign in. Render reads [`render.yaml`](render.yaml) and builds the Docker image.
 2. Enter `SENT_DM_API_KEY`, `BUSINESS_NAME`, `ADMIN_PASSWORD` and `DATABASE_URL` when Render asks.
 3. Wait for the first deploy and open the service address.
 
-The blueprint uses Render's free plan, which puts the service to sleep after a quiet period, so the first request after a pause is slow. Change `plan` in `render.yaml` to `starter` for an always-on service. If you would rather keep SQLite, add a disk under `disk` in the same file and leave `DATABASE_URL` empty. The button works for a public repository. If you forked this repository privately, connect it from the Render dashboard with **New, Blueprint**.
+The blueprint uses Render's free plan, which sleeps after a quiet period, so the first request after a pause is slow. Change `plan` in `render.yaml` to `starter` for an always-on service. To keep SQLite, add a disk under `disk` in the same file and leave `DATABASE_URL` empty. For a private fork, connect it from the Render dashboard with **New, Blueprint**.
 
-### After either deploy
+**After either deploy**
 
-Register the webhook for the new address from your own machine, then copy the signing secret it prints into the `SENT_DM_WEBHOOK_SECRET` setting on the platform:
+Register the webhook for the new address from your own machine, then copy the signing secret it prints into the `SENT_DM_WEBHOOK_SECRET` setting on the platform and redeploy:
 
 ```bash
 npm run setup:webhook -- https://your-project.vercel.app
 ```
 
-`setup:webhook` writes the secret into your local `.env`, so open that file and paste the value into the platform's settings and redeploy. Replies start working once a Sent channel can receive them.
+`setup:webhook` writes the secret into your local `.env`. Replies start working once a Sent channel can receive them.
 
 ## FAQ
 

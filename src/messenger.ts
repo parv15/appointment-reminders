@@ -103,7 +103,7 @@ export function createSentMessenger(options: { sandbox: boolean; templates: Temp
     if (candidates.length <= 1) return candidates[0] ?? list;
     try {
       const known = await templateStatuses();
-      return candidates.find((n) => known.get(n) === 'APPROVED') ?? candidates[0]!;
+      return candidates.find((n) => known.get(n) === 'APPROVED') ?? candidates[candidates.length - 1]!;
     } catch {
       return candidates[candidates.length - 1]!;
     }
@@ -113,7 +113,8 @@ export function createSentMessenger(options: { sandbox: boolean; templates: Temp
     async send(request) {
       const template = request.template && { ...request.template, name: await resolve(request.template.name) };
       const from = sandbox ? undefined : (request.from ?? (await senderFor(request.to)));
-      const channel = request.channel ?? (from ? 'sms' : undefined);
+      // `channels` only limits which numbers a channel may send from. Leaving `channel` out keeps Sent's routing.
+      const channel = request.channel;
       const response = await client.messages.send({
         to: [request.to],
         ...(channel && { channel: [channel] }),

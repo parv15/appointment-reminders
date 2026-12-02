@@ -204,9 +204,13 @@ describe('Sent messenger against a local stand in server', () => {
   let server: ReturnType<typeof createServer>;
   let seen: { method: string; url: string; body: string }[];
   let previous: { key?: string; base?: string };
+  let templateStatuses: Record<string, string> | 'fail';
+  let channelsFail: boolean;
 
   beforeEach(async () => {
     seen = [];
+    templateStatuses = {};
+    channelsFail = false;
     server = createServer((req: IncomingMessage, res: ServerResponse) => {
       let body = '';
       req.on('data', (chunk) => {
@@ -224,6 +228,17 @@ describe('Sent messenger against a local stand in server', () => {
           if (url.includes('missing')) return reply(404, { success: false, error: { code: 'NOT_FOUND', message: 'no such message' } });
           if (url.includes('bad')) return reply(400, { success: false, error: { code: 'BAD_REQUEST', message: 'nope' } });
           return reply(200, { success: true, data: { status: 'CANCELLED' } });
+        }
+        if (url.startsWith('/v3/channels')) {
+          if (channelsFail) return reply(500, { success: false, error: { code: 'SERVER', message: 'down' } });
+          return reply(200, { success: true, data: { sms: [
+            { country: 'US', number_type: 'TEN_DLC', status: 'ACTIVE', numbers: [{ sender_value: '+12084412398', status: 'ACTIVE' }] },
+            { country: 'DE', number_type: 'ALPHANUMERIC', status: 'ACTIVE', numbers: [{ sender_value: 'Dental', status: 'ACTIVE' }] },
+          ] } });
+        }
+        if (url.startsWith('/v3/templates')) {
+          if (templateStatuses === 'fail') return reply(500, { success: false, error: { code: 'SERVER', message: 'down' } });
+          return reply(200, { success: true, data: { templates: Object.entries(templateStatuses).map(([name, status]) => ({ name, status })), pagination: { has_more: false } } });
         }
         if (url.startsWith('/v3/messages') && req.method === 'POST') {
           return reply(200, { success: true, data: { recipients: JSON.parse(body).to[0] === '+10000000000' ? [] : [{ message_id: 'sent-1' }] } });
@@ -275,6 +290,69 @@ describe('Sent messenger against a local stand in server', () => {
     assert.equal(body.scheduled_at, '2030-01-01T10:00:00.000Z');
     assert.equal(body.sandbox, true);
     assert.deepEqual(body.to, ['+14155550100']);
+  });
+
+  const live = () => createSentMessenger({ sandbox: false, templates: { reminder: 'own_reminder,sent_reminder', confirmation: 'c', reschedule: 's', cancellation: 'x' } });
+  const lastSend = () => JSON.parse(seen.filter((r) => r.method === 'POST' && r.url.startsWith('/v3/messages')).at(-1)!.body);
+
+  test('a US number is sent from the two-way number without pinning the channel', async () => {
+    await live().send({ to: '+14155550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    const body = lastSend();
+    assert.equal(body.channel, undefined);
+    assert.deepEqual(body.channels, { sms: [{ from: ['+12084412398'] }] });
+  });
+
+  test('a Canadian number is not sent from the US number', async () => {
+    await live().send({ to: '+14165550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    const body = lastSend();
+    assert.equal(body.channel, undefined);
+    assert.equal(body.channels, undefined);
+  });
+
+  test('a number with no two-way sender is sent with no channel and no number', async () => {
+    await live().send({ to: '+4915112345678', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    const body = lastSend();
+    assert.equal(body.channel, undefined);
+    assert.equal(body.channels, undefined);
+  });
+
+  test('a reply stays on the channel and number the customer used', async () => {
+    await live().send({ to: '+14155550132', channel: 'whatsapp', from: '+12084412398', text: 'Thanks' });
+    const body = lastSend();
+    assert.deepEqual(body.channel, ['whatsapp']);
+    assert.deepEqual(body.channels, { whatsapp: [{ from: ['+12084412398'] }] });
+  });
+
+  test('a failed channel lookup sends with no number and no channel', async () => {
+    channelsFail = true;
+    await live().send({ to: '+14155550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    const body = lastSend();
+    assert.equal(body.channel, undefined);
+    assert.equal(body.channels, undefined);
+  });
+
+  test('the first approved template in the list is used', async () => {
+    templateStatuses = { own_reminder: 'APPROVED', sent_reminder: 'APPROVED' };
+    await live().send({ to: '+14155550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    assert.equal(lastSend().template.name, 'own_reminder');
+  });
+
+  test('a pending template falls back to the approved one', async () => {
+    templateStatuses = { own_reminder: 'PENDING', sent_reminder: 'APPROVED' };
+    await live().send({ to: '+14155550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    assert.equal(lastSend().template.name, 'sent_reminder');
+  });
+
+  test('when no template is approved the last name is used, as when the list cannot be read', async () => {
+    templateStatuses = { own_reminder: 'PENDING', sent_reminder: 'PENDING' };
+    await live().send({ to: '+14155550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    assert.equal(lastSend().template.name, 'sent_reminder');
+    templateStatuses = {};
+    await live().send({ to: '+14155550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    assert.equal(lastSend().template.name, 'sent_reminder');
+    templateStatuses = 'fail';
+    await live().send({ to: '+14155550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    assert.equal(lastSend().template.name, 'sent_reminder');
   });
 
   test('a send that comes back without a message id is an error', async () => {

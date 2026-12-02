@@ -1,21 +1,16 @@
 import SentDm from '@sentdm/sentdm';
-import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setEnvValue } from './env-file';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ENV_FILE = join(ROOT, '.env');
 const TEMPLATE_DIR = join(ROOT, 'docs', 'templates');
 
 function usage(): never {
   console.error('Usage:\n  npm run setup:templates\n  npm run setup:webhook -- https://your-public-url');
   process.exit(1);
-}
-
-function setEnvValue(key: string, value: string) {
-  const current = existsSync(ENV_FILE) ? readFileSync(ENV_FILE, 'utf8') : '';
-  const line = `${key}=${value}`;
-  const pattern = new RegExp(`^${key}=.*$`, 'm');
-  writeFileSync(ENV_FILE, pattern.test(current) ? current.replace(pattern, line) : `${current}${current.endsWith('\n') || !current ? '' : '\n'}${line}\n`);
 }
 
 async function createTemplates(client: SentDm) {
@@ -54,7 +49,7 @@ async function registerWebhook(client: SentDm, baseUrl: string) {
     console.error('Sent did not return a signing secret.');
     process.exit(1);
   }
-  setEnvValue('SENT_DM_WEBHOOK_SECRET', secret);
+  setEnvValue(ENV_FILE, 'SENT_DM_WEBHOOK_SECRET', secret);
   console.log(`Webhook registered: ${response.data?.endpoint_url}\nSigning secret saved to .env as SENT_DM_WEBHOOK_SECRET`);
 }
 

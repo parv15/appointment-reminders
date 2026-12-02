@@ -11,7 +11,20 @@ export function dialCodeOf(country: string): string | undefined {
   return DIAL_BY_COUNTRY[country.toUpperCase()];
 }
 
+const CANADIAN_AREA_CODES = new Set([
+  '204', '226', '236', '249', '250', '257', '263', '289', '306', '343', '354', '365', '367', '368', '382', '403', '416',
+  '418', '431', '437', '438', '450', '468', '474', '506', '514', '519', '548', '579', '581', '584', '587', '604', '613',
+  '639', '647', '672', '683', '705', '709', '742', '753', '778', '780', '782', '807', '819', '825', '867', '873', '879',
+  '902', '905',
+]);
+
+const isCanadian = (phone: string) => phone.startsWith('+1') && CANADIAN_AREA_CODES.has(phone.slice(2, 5));
+
 export function servesDestination(country: string, phone: string): boolean {
   const code = dialCodeOf(country);
-  return code !== undefined && phone.startsWith(code);
+  if (code === undefined || !phone.startsWith(code)) return false;
+  const upper = country.toUpperCase();
+  if (upper === 'CA') return isCanadian(phone);
+  if (upper === 'US') return !isCanadian(phone);
+  return true;
 }
