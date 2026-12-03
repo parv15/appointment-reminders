@@ -355,6 +355,15 @@ describe('Sent messenger against a local stand in server', () => {
     assert.equal(lastSend().template.name, 'sent_reminder');
   });
 
+  test('the template report uses the same fallback as send when nothing is approved', async () => {
+    templateStatuses = { own_reminder: 'PENDING', sent_reminder: 'PENDING' };
+    const report = await live().templateReport();
+    const reminder = report.find((row) => row.preferred === 'own_reminder');
+    assert.equal(reminder?.using, 'sent_reminder');
+    await live().send({ to: '+14155550132', template: { name: 'own_reminder,sent_reminder', parameters: {} } });
+    assert.equal(lastSend().template.name, reminder?.using);
+  });
+
   test('a send that comes back without a message id is an error', async () => {
     await assert.rejects(messenger().send({ to: '+10000000000', text: 'hi' }), /without a message id/);
   });

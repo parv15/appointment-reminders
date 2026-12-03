@@ -63,8 +63,75 @@ describe('webhook signature', () => {
   test('the x-webhook-* header names are accepted', async () => {
     const raw = JSON.stringify({ field: 'message', event: 'message.delivered', payload: {} });
     const timestamp = Math.floor(Date.now() / 1000);
-    const res = await h.call('POST', '/webhooks/sent', raw, { 'x-webhook-id': 'alt', 'x-webhook-timestamp': String(timestamp), 'x-webhook-signature': sign('alt', timestamp, raw) });
+    const res = await h.call('POST', '/webhooks/sent', raw, { 'x-webhook-id': 'alt', 'x-webhook-event-id': 'alt-evt', 'x-webhook-timestamp': String(timestamp), 'x-webhook-signature': sign('alt', timestamp, raw) });
     assert.equal(res.status, 200);
+  });
+
+  describe('v1 and v2 header sets', () => {
+    const body = () => JSON.stringify(inbound('C'));
+    const v1 = (raw: string, o: { webhookId?: string; eventId?: string | null; signedWith?: string; timestamp?: number } = {}) => {
+      const timestamp = o.timestamp ?? Math.floor(Date.now() / 1000);
+      const webhookId = o.webhookId ?? 'sub-1';
+      const headers: Record<string, string> = { 'x-webhook-id': webhookId, 'x-webhook-timestamp': String(timestamp), 'x-webhook-signature': sign(o.signedWith ?? webhookId, timestamp, raw) };
+      if (o.eventId !== null) headers['x-webhook-event-id'] = o.eventId ?? 'e1';
+      return headers;
+    };
+
+    test('two different v1 events from one webhook are both processed', async () => {
+      const raw = body();
+      const first = await h.call('POST', '/webhooks/sent', raw, v1(raw, { eventId: 'e1' }));
+      const second = await h.call('POST', '/webhooks/sent', raw, v1(raw, { eventId: 'e2' }));
+      assert.deepEqual(first.body, { received: true });
+      assert.deepEqual(second.body, { received: true });
+      assert.equal(await h.store.claimEvent('e1'), false);
+      assert.equal(await h.store.claimEvent('e2'), false);
+      assert.equal(await h.store.claimEvent('sub-1'), true);
+    });
+
+    test('a replayed v1 event id is reported as a duplicate', async () => {
+      const raw = body();
+      await h.call('POST', '/webhooks/sent', raw, v1(raw, { eventId: 'e1' }));
+      const again = await h.call('POST', '/webhooks/sent', raw, v1(raw, { eventId: 'e1' }));
+      assert.equal(again.status, 200);
+      assert.deepEqual(again.body, { received: true, duplicate: true });
+    });
+
+    test('a v1 request without x-webhook-event-id is rejected like other missing headers', async () => {
+      const raw = body();
+      assert.equal((await h.call('POST', '/webhooks/sent', raw, v1(raw, { eventId: null }))).status, 401);
+    });
+
+    test('a v1 request with a wrong signature is rejected', async () => {
+      const raw = body();
+      assert.equal((await h.call('POST', '/webhooks/sent', raw, v1(raw, { signedWith: 'other-id' }))).status, 401);
+    });
+
+    test('a v1 signature made over the event id is rejected, the subscription id is what is signed', async () => {
+      const raw = body();
+      assert.equal((await h.call('POST', '/webhooks/sent', raw, v1(raw, { eventId: 'e1', signedWith: 'e1' }))).status, 401);
+    });
+
+    test('v2 headers take the id from webhook-id for signing and deduplication', async () => {
+      const raw = body();
+      const timestamp = Math.floor(Date.now() / 1000);
+      const headers = { 'webhook-id': 'v2-evt', 'webhook-timestamp': String(timestamp), 'webhook-signature': sign('v2-evt', timestamp, raw) };
+      assert.deepEqual((await h.call('POST', '/webhooks/sent', raw, headers)).body, { received: true });
+      assert.deepEqual((await h.call('POST', '/webhooks/sent', raw, headers)).body, { received: true, duplicate: true });
+    });
+
+    test('v1 and v2 headers are not mixed', async () => {
+      const raw = body();
+      const timestamp = Math.floor(Date.now() / 1000);
+      // v2 id and timestamp with a v1 signature header only.
+      const v2IdV1Signature = { 'webhook-id': 'v2-evt', 'webhook-timestamp': String(timestamp), 'x-webhook-signature': sign('v2-evt', timestamp, raw) };
+      assert.equal((await h.call('POST', '/webhooks/sent', raw, v2IdV1Signature)).status, 401);
+      // v1 id, timestamp and signature with a v2 id present: the v2 id wins, so the v1 signature over x-webhook-id does not verify.
+      const both = { ...v1(raw, { eventId: 'e9' }), 'webhook-id': 'v2-evt' };
+      assert.equal((await h.call('POST', '/webhooks/sent', raw, both)).status, 401);
+      // v1 signature headers with a v2 event id: a v2 id alone cannot stand in for x-webhook-event-id.
+      const v1NoEvent = { ...v1(raw, { eventId: null }) };
+      assert.equal((await h.call('POST', '/webhooks/sent', raw, v1NoEvent)).status, 401);
+    });
   });
 
   test('several space separated signatures are accepted when one matches', () => {

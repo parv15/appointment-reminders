@@ -161,7 +161,7 @@ export function createSentMessenger(options: { sandbox: boolean; templates: Temp
           purpose: PURPOSES[key],
           preferred,
           preferredStatus: known.get(preferred) ?? 'MISSING',
-          using: candidates.find((n) => known.get(n) === 'APPROVED') ?? preferred,
+          using: candidates.find((n) => known.get(n) === 'APPROVED') ?? candidates[candidates.length - 1]!,
         });
       }
       return report;

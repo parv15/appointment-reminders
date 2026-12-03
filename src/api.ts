@@ -34,7 +34,17 @@ const decodeId = (value: string) => {
   }
 };
 
-const header = (req: Request, name: string) => req.headers.get(`webhook-${name}`) ?? req.headers.get(`x-webhook-${name}`) ?? '';
+// Sent signs with the v2 `webhook-*` headers or the v1 `x-webhook-*` headers. The two sets are never mixed.
+// v2: `webhook-id` is the signed id and the unique event id. v1: `x-webhook-id` is the constant subscription id
+// that is signed, and `x-webhook-event-id` is the unique event id used to deduplicate.
+function webhookHeaders(req: Request) {
+  const get = (name: string) => req.headers.get(name) ?? '';
+  if (req.headers.has('webhook-id')) {
+    const id = get('webhook-id');
+    return { signedId: id, eventId: id, timestamp: get('webhook-timestamp'), signature: get('webhook-signature') };
+  }
+  return { signedId: get('x-webhook-id'), eventId: get('x-webhook-event-id'), timestamp: get('x-webhook-timestamp'), signature: get('x-webhook-signature') };
+}
 
 const publicView = (a: Appointment, defaultLeadMinutes: number) => ({
   id: a.id,
@@ -74,10 +84,10 @@ export function createApi(deps: ApiDeps): Api {
       return json({ error: 'SENT_DM_WEBHOOK_SECRET is not configured, so webhooks cannot be verified.' }, 503);
     }
     const raw = await readText(req);
-    const verified = verifyWebhook(Buffer.from(raw, 'utf8'), { id: header(req, 'id'), timestamp: header(req, 'timestamp'), signature: header(req, 'signature') }, config.webhookSecret);
-    if (!verified) return json({ error: 'Invalid webhook signature' }, 401);
+    const { signedId, eventId, timestamp, signature } = webhookHeaders(req);
+    const verified = verifyWebhook(Buffer.from(raw, 'utf8'), { id: signedId, timestamp, signature }, config.webhookSecret);
+    if (!verified || !eventId) return json({ error: 'Invalid webhook signature' }, 401);
 
-    const eventId = header(req, 'id');
     if (!(await store.claimEvent(eventId))) return json({ received: true, duplicate: true });
 
     let event: { field?: unknown; event?: unknown; payload?: Record<string, unknown> | null };
